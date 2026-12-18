@@ -241,9 +241,23 @@ class CSGMeshBuilder:
         if ncomp <= 1:
             out = self._build_one(seg, spacing)
         else:
-            out = {}
+            parts_by_label = {}
             for c in range(1, ncomp + 1):
-                out.update(self._build_one(np.where(cc == c, seg, 0).astype(seg.dtype), spacing))
+                part_seg = np.where(cc == c, seg, 0).astype(seg.dtype)
+                for lbl, mesh in self._build_one(part_seg, spacing).items():
+                    parts_by_label.setdefault(lbl, []).append(mesh)
+            out = {}
+            for lbl, parts in parts_by_label.items():
+                if len(parts) == 1:
+                    out[lbl] = parts[0]
+                    continue
+                # One label can span several foreground components. Append
+                # their meshes without welding points or changing the seams.
+                append = vtk.vtkAppendPolyData()
+                for part in parts:
+                    append.AddInputData(part)
+                append.Update()
+                out[lbl] = append.GetOutput()
         # Fail-safe warning: a meshlib boolean can still fail on pathological
         # geometry and silently drop a label. Warn loudly so a missing segment is
         # never discovered only by counting output files (no fallback -- the
