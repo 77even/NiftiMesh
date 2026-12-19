@@ -105,8 +105,14 @@ class CSGMeshBuilder:
             self._cells_of(pd).astype(np.int32), self._pts_of(pd).astype(np.float64))
 
     def _from_mm(self, mesh):
-        return (np.asarray(self._mn.getNumpyVerts(mesh)),
-                np.asarray(self._mn.getNumpyFaces(mesh.topology)))
+        verts = np.asarray(self._mn.getNumpyVerts(mesh))
+        faces = np.asarray(self._mn.getNumpyFaces(mesh.topology))
+        # Sparse Boolean face IDs can appear as repeated-index rows in the
+        # NumPy array. Only valid triangles may be handed to VTK.
+        triangles = ((faces[:, 0] != faces[:, 1]) &
+                     (faces[:, 1] != faces[:, 2]) &
+                     (faces[:, 2] != faces[:, 0]))
+        return verts, faces if triangles.all() else faces[triangles]
 
     # -- static VTK / numpy helpers ----------------------------------------
     @staticmethod
@@ -241,9 +247,23 @@ class CSGMeshBuilder:
         if ncomp <= 1:
             out = self._build_one(seg, spacing)
         else:
-            out = {}
+            parts_by_label = {}
             for c in range(1, ncomp + 1):
-                out.update(self._build_one(np.where(cc == c, seg, 0).astype(seg.dtype), spacing))
+                part_seg = np.where(cc == c, seg, 0).astype(seg.dtype)
+                for lbl, mesh in self._build_one(part_seg, spacing).items():
+                    parts_by_label.setdefault(lbl, []).append(mesh)
+            out = {}
+            for lbl, parts in parts_by_label.items():
+                if len(parts) == 1:
+                    out[lbl] = parts[0]
+                    continue
+                # One label can span several foreground components. Append
+                # their meshes without welding points or changing the seams.
+                append = vtk.vtkAppendPolyData()
+                for part in parts:
+                    append.AddInputData(part)
+                append.Update()
+                out[lbl] = append.GetOutput()
         # Fail-safe warning: a meshlib boolean can still fail on pathological
         # geometry and silently drop a label. Warn loudly so a missing segment is
         # never discovered only by counting output files (no fallback -- the

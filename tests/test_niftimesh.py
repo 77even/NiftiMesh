@@ -53,6 +53,20 @@ def test_bad_mode_raises():
         reconstruct(seg, spacing, mode="nope")
 
 
+def test_meshlib_conversion_drops_unused_face_rows():
+    from types import SimpleNamespace
+    from niftimesh.builder import CSGMeshBuilder
+
+    vertices = np.eye(3)
+    faces = np.array([[0, 0, 0], [0, 1, 2], [2, 2, 1]], dtype=np.int32)
+    builder = CSGMeshBuilder()
+    builder._mn = SimpleNamespace(getNumpyVerts=lambda mesh: vertices,
+                                  getNumpyFaces=lambda topology: faces)
+    points, triangles = builder._from_mm(SimpleNamespace(topology=None))
+    np.testing.assert_array_equal(points, vertices)
+    np.testing.assert_array_equal(triangles, [[0, 1, 2]])
+
+
 @pytest.mark.skipif(
     pytest.importorskip("meshlib", reason="csg mode needs meshlib") is None,
     reason="meshlib missing")
@@ -61,6 +75,46 @@ def test_csg_mode_shares_seam():
     meshes = reconstruct(seg, spacing, mode="csg")
     assert set(meshes) == {1, 2}
     assert all(_poly_ok(p) for p in meshes.values())
+
+
+@pytest.mark.parametrize("sizes", [(18, 9), (9, 18)])
+def test_csg_cli_preserves_disconnected_parts_of_same_label(tmp_path, sizes):
+    pytest.importorskip("meshlib", reason="csg mode needs meshlib")
+    import nibabel as nib
+    import vtk
+    from niftimesh.cli import main
+
+    # NIfTI array axes are (x, y, z). Both cubes use the same label and
+    # survive smoothing individually. Swap which cube is scanned last.
+    seg = np.zeros((64, 52, 52), dtype=np.uint8)
+    for x, size in zip((7, 35), sizes):
+        seg[x:x + size, 10:10 + size, 10:10 + size] = 1
+    source = tmp_path / "parts.nii.gz"
+    nib.save(nib.Nifti1Image(seg, np.eye(4)), source)
+
+    output = tmp_path / "stl"
+    assert main([str(source), str(output), "--mode", "csg"]) == 0
+    assert sorted(p.name for p in output.glob("*.stl")) == ["label_1.stl"]
+
+    reader = vtk.vtkSTLReader()
+    reader.SetFileName(str(output / "label_1.stl"))
+    reader.Update()
+    regions = vtk.vtkPolyDataConnectivityFilter()
+    regions.SetInputConnection(reader.GetOutputPort())
+    regions.SetExtractionModeToAllRegions()
+    regions.Update()
+    assert regions.GetNumberOfExtractedRegions() == 2
+    xmin, xmax = reader.GetOutput().GetBounds()[:2]
+    assert xmin < 8 and xmax > 42
+
+    edges = vtk.vtkFeatureEdges()
+    edges.SetInputConnection(reader.GetOutputPort())
+    edges.FeatureEdgesOff()
+    edges.ManifoldEdgesOff()
+    edges.BoundaryEdgesOn()
+    edges.NonManifoldEdgesOn()
+    edges.Update()
+    assert edges.GetOutput().GetNumberOfCells() == 0
 
 
 # -- file I/O round trip ---------------------------------------------------
