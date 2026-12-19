@@ -53,6 +53,20 @@ def test_bad_mode_raises():
         reconstruct(seg, spacing, mode="nope")
 
 
+def test_meshlib_conversion_drops_unused_face_rows():
+    from types import SimpleNamespace
+    from niftimesh.builder import CSGMeshBuilder
+
+    vertices = np.eye(3)
+    faces = np.array([[0, 0, 0], [0, 1, 2], [2, 2, 1]], dtype=np.int32)
+    builder = CSGMeshBuilder()
+    builder._mn = SimpleNamespace(getNumpyVerts=lambda mesh: vertices,
+                                  getNumpyFaces=lambda topology: faces)
+    points, triangles = builder._from_mm(SimpleNamespace(topology=None))
+    np.testing.assert_array_equal(points, vertices)
+    np.testing.assert_array_equal(triangles, [[0, 1, 2]])
+
+
 @pytest.mark.skipif(
     pytest.importorskip("meshlib", reason="csg mode needs meshlib") is None,
     reason="meshlib missing")

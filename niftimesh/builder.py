@@ -105,8 +105,14 @@ class CSGMeshBuilder:
             self._cells_of(pd).astype(np.int32), self._pts_of(pd).astype(np.float64))
 
     def _from_mm(self, mesh):
-        return (np.asarray(self._mn.getNumpyVerts(mesh)),
-                np.asarray(self._mn.getNumpyFaces(mesh.topology)))
+        verts = np.asarray(self._mn.getNumpyVerts(mesh))
+        faces = np.asarray(self._mn.getNumpyFaces(mesh.topology))
+        # Sparse Boolean face IDs can appear as repeated-index rows in the
+        # NumPy array. Only valid triangles may be handed to VTK.
+        triangles = ((faces[:, 0] != faces[:, 1]) &
+                     (faces[:, 1] != faces[:, 2]) &
+                     (faces[:, 2] != faces[:, 0]))
+        return verts, faces if triangles.all() else faces[triangles]
 
     # -- static VTK / numpy helpers ----------------------------------------
     @staticmethod
